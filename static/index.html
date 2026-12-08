@@ -41,8 +41,15 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
     <div class="row">
       <label><input type="radio" name="mode" value="meta" checked> <b>元数据修正</b>（治歌词匹配，改库字段+写标签）</label>
       <label><input type="radio" name="mode" value="file"> 文件整理（重命名+按歌手归目录）</label>
+      <label><input type="radio" name="mode" value="dedup"> 合并重复（按音频指纹，移除重复曲库记录）</label>
     </div>
   </fieldset>
+  <div id="dedupOpts" style="display:none">
+    <div class="row">
+      <label><input type="checkbox" id="dedupDeleteFiles"> 同时删除物理文件（默认不删，只从曲库移除，文件保留可重扫恢复）</label>
+    </div>
+    <div class="sub" style="margin:0">按音频指纹识别内容相同的歌；每组默认保留音质最高的一首，可自行改选。删除记录会保存，可用「撤销」重新扫描恢复。</div>
+  </div>
   <div id="metaOpts">
     <div class="row">
       <label><input type="checkbox" id="stripNoise" checked> 去标题后缀噪声（最好听版本 / 无损 / (Live) 等）</label>
@@ -60,12 +67,12 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
       <label><input type="checkbox" id="groupByArtist" checked> 相同歌手归入同一目录</label>
     </div>
   </div>
-  <div class="row">
+  <div class="row" id="dryRow">
     <label><input type="checkbox" id="dryRun" checked> 试运行（只预览，不落盘）</label>
   </div>
 </div>
 
-<div class="card">
+<div class="card" id="scopeCard">
   <fieldset><legend>整理范围（只处理勾选目录内的歌曲）</legend>
     <div class="row">
       <label><input type="checkbox" id="allScopes" checked> <b>全选 / 全不选</b></label>
@@ -86,9 +93,11 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
 </div>
 
 <script src="core.js"></script>
+<script src="dedup.js"></script>
 <script>
 'use strict';
 var C = window.OrgCore;
+var D = window.DedupCore;
 
 /* ---------- 鉴权（与 now-playing 相同的三级回退） ---------- */
 function token(){
@@ -130,6 +139,7 @@ function cfg(){
   c.keepIndex = document.getElementById('keepIndex').checked;
   c.groupByArtist = document.getElementById('groupByArtist').checked;
   c.dryRun = document.getElementById('dryRun').checked;
+  c.dedupDeleteFiles = document.getElementById('dedupDeleteFiles').checked;
   var sel = [];
   document.querySelectorAll('#scopes input[data-scope]:checked').forEach(function(x){ sel.push(x.getAttribute('data-scope')); });
   c.scopes = sel;
@@ -196,6 +206,109 @@ function renderRun(res){
     h += '<div class="stat warn">跳过清单：</div><div>' + res.skipped.slice(0,80).map(function(x){
       return '<span class="tag">' + esc(x.title) + ' —— ' + esc(x.reason) + '</span>'; }).join('') + '</div>';
   document.getElementById('out').innerHTML = h;
+}
+
+/* ---------- 合并重复 ---------- */
+var dedupGroups = [];   // 服务端返回的重复组
+var dedupChoices = {};  // {fingerprint: keepSongId}
+
+// 查找重复：GET /songs/duplicates（服务端按音频指纹分组，含时长护栏）
+async function loadDuplicates(){
+  setBusy(true, '正在查找重复曲目…');
+  try {
+    var data = await api('/api/v1/songs/duplicates');
+    dedupGroups = data.groups || [];
+    dedupChoices = {};
+    var rec = D.recommendKeep(dedupGroups);
+    rec.forEach(function(g){ if (g.keepId != null) dedupChoices[g.fingerprint] = g.keepId; });
+    renderDedupPreview();
+    if (!dedupGroups.length) setBusy(false, '没有发现重复曲目');
+    else setBusy(false, '发现 ' + dedupGroups.length + ' 组重复，共 ' +
+      dedupGroups.reduce(function(n,g){ return n + (g.songs.length - 1); }, 0) + ' 首可合并');
+  } catch(e) {
+    setBusy(false, '查找失败：' + e.message);
+    document.getElementById('out').innerHTML = '<div class="stat warn">查找失败：' + esc(e.message) + '</div>';
+  }
+}
+
+function renderDedupPreview(){
+  var out = document.getElementById('out');
+  if (!dedupGroups.length) {
+    out.innerHTML = '<div class="stat">没有发现重复曲目（需要歌曲有音频指纹；可在设置里开启自动指纹或扫描计算）</div>';
+    return;
+  }
+  var h = '<div class="stat">发现 <b>' + dedupGroups.length + '</b> 组重复。每组选一首保留，其余从曲库移除（物理文件默认保留）。</div>';
+  dedupGroups.forEach(function(g, gi){
+    var songs = g.songs || [];
+    if (songs.length < 2) return;
+    h += '<fieldset style="margin-top:10px"><legend>第 ' + (gi+1) + ' 组 · ' + songs.length + ' 首</legend>';
+    h += '<table><tr><th>保留</th><th>歌名 / 歌手</th><th>格式</th><th>码率</th><th>大小</th><th>路径</th></tr>';
+    songs.forEach(function(s){
+      var checked = dedupChoices[g.fingerprint] === s.id ? ' checked' : '';
+      h += '<tr><td><input type="radio" name="keep_' + gi + '" data-fp="' + esc(g.fingerprint) + '" value="' + s.id + '"' + checked + '></td>' +
+        '<td>' + esc(s.title) + ' / ' + esc(s.artist) + '</td>' +
+        '<td>' + esc(s.format || '') + '</td>' +
+        '<td>' + (s.bit_rate ? s.bit_rate + 'k' : '-') + '</td>' +
+        '<td>' + D.fmtSize(s.file_size) + '</td>' +
+        '<td style="font-size:11px;opacity:.7">' + esc(s.file_path) + '</td></tr>';
+    });
+    h += '</table></fieldset>';
+  });
+  h += '<div class="row" style="margin-top:12px">' +
+       '<button id="btnDedupPreview">📋 预览将移除的曲目</button>' +
+       '<button id="btnDedupRun" class="ghost">✅ 确认合并</button></div>' +
+       '<div id="dedupResult"></div>';
+  out.innerHTML = h;
+
+  document.querySelectorAll('input[name^=keep_]').forEach(function(el){
+    el.addEventListener('change', function(){ dedupChoices[el.getAttribute('data-fp')] = Number(el.value); });
+  });
+  document.getElementById('btnDedupPreview').addEventListener('click', function(){
+    var plan = D.buildPlan(dedupGroups, dedupChoices, true);
+    var st = D.summary(plan);
+    var h2 = '<div class="stat">将移除 <b>' + st.count + '</b> 首重复记录（涉及 ' + Object.keys(st.groups).length + ' 组），' +
+             '预计可释放曲库索引约 ' + D.fmtSize(st.bytes) + '（物理文件默认不动）。</div>' +
+             '<table><tr><th>歌名</th><th>歌手</th><th>路径</th><th>保留的是</th></tr>';
+    plan.items.forEach(function(x){
+      h2 += '<tr><td>' + esc(x.title) + '</td><td>' + esc(x.artist) + '</td><td style="font-size:11px">' + esc(x.file_path) + '</td><td>id=' + x.keepId + '</td></tr>';
+    });
+    h2 += '</table><div class="sub" style="margin-top:8px">确认无误后点「确认合并」。合并后可用「撤销上次执行」重新扫描恢复记录（文件未删时）。</div>';
+    document.getElementById('dedupResult').innerHTML = h2;
+  });
+  document.getElementById('btnDedupRun').addEventListener('click', function(){
+    var plan = D.buildPlan(dedupGroups, dedupChoices, false);
+    if (!plan.ids.length) { alert('没有可合并的曲目'); return; }
+    var st = D.summary(plan);
+    if (!confirm('将从曲库移除 ' + st.count + ' 首重复记录' +
+      (cfg().dedupDeleteFiles ? '，并删除对应物理文件' : '（物理文件保留）') + '。继续？')) return;
+    runDedup(plan);
+  });
+}
+
+async function runDedup(plan){
+  setBusy(true, '正在移除 ' + plan.ids.length + ' 首重复记录…');
+  var okN = 0, failN = 0, failList = [];
+  var deleteFiles = cfg().dedupDeleteFiles;
+  // 分批批量删除，避免单次请求过大
+  for (var i = 0; i < plan.ids.length; i += 100) {
+    var batch = plan.ids.slice(i, i + 100);
+    setBusy(true, '移除中… ' + Math.min(i + 100, plan.ids.length) + '/' + plan.ids.length);
+    try {
+      var r = await api('/api/v1/songs/batch-delete', 'POST', { ids: batch, delete_files: deleteFiles });
+      okN += (r.deleted != null ? Number(r.deleted) : batch.length);
+    } catch(e) {
+      failN += batch.length;
+      failList.push({ name: 'ids ' + batch[0] + '…', reason: e.message });
+    }
+    setProgress(Math.min(i + 100, plan.ids.length), plan.ids.length);
+  }
+  // 保存撤销记录（含物理文件路径，供重扫恢复核对）
+  saveUndo(plan.undo.map(function(x){ return { kind: 'dedup', id: x.id, title: x.title, artist: x.artist, file_path: x.file_path }; }));
+  setBusy(false, '完成：移除 ' + okN + ' 首' + (failN ? '，失败 ' + failN + ' 首' : ''));
+  document.getElementById('dedupResult').innerHTML =
+    '<div class="stat ok">已移除 ' + okN + ' 首重复记录' + (deleteFiles ? '（含物理文件）' : '（物理文件保留，可重扫恢复）') + '</div>' +
+    (failN ? '<div class="stat warn">失败 ' + failN + ' 首：' + failList.map(function(x){ return esc(x.name) + '(' + esc(x.reason) + ')'; }).join('、') + '</div>' : '') +
+    '<div class="sub" style="margin-top:8px">点「撤销上次执行」可重新扫描恢复（物理文件未删时）。</div>';
 }
 
 /* ---------- 主流程 ---------- */
@@ -268,6 +381,7 @@ function saveUndo(undo){
 
 async function run(){
   var cfgv = cfg();
+  if (cfgv.mode === 'dedup') { saveCfg(cfgv); await loadDuplicates(); return; }
   if (!cfgv.scopes.length) { alert('请至少勾选一个整理范围'); return; }
   saveCfg(cfgv);
   setBusy(true, '加载曲库…');
@@ -297,12 +411,15 @@ async function undo(){
   if (!c.undo || !c.undo.length) { alert('没有可撤销的记录'); return; }
   var kinds = {};
   c.undo.forEach(function(x){ kinds[x.kind] = (kinds[x.kind]||0)+1; });
-  var desc = Object.keys(kinds).map(function(k){ return k === 'meta' ? '元数据 ' + kinds[k] + ' 首' : '文件 ' + kinds[k] + ' 首'; }).join('、');
+  var desc = Object.keys(kinds).map(function(k){
+    return k === 'meta' ? '元数据 ' + kinds[k] + ' 首' : k === 'file' ? '文件 ' + kinds[k] + ' 首' : '合并重复 ' + kinds[k] + ' 首';
+  }).join('、');
   if (!confirm('将撤销上次执行（' + desc + '），继续？')) return;
   setBusy(true, '撤销中…');
   try {
     var metas = c.undo.filter(function(x){ return x.kind === 'meta'; });
     var files = c.undo.filter(function(x){ return x.kind === 'file'; });
+    var dups = c.undo.filter(function(x){ return x.kind === 'dedup'; });
     for (var i = 0; i < metas.length; i++) {
       setBusy(true, '撤销元数据… ' + (i+1) + '/' + metas.length);
       try { await api('/api/v1/songs/' + metas[i].id + '/tags', 'PUT', C.metaUndoBody(metas[i])); }
@@ -314,9 +431,12 @@ async function undo(){
       try { await api('/api/v1/songs/organize', 'POST', batch); } catch(e) {}
       setProgress(Math.min(metas.length + j + 100, metas.length + files.length), metas.length + files.length);
     }
-    if (files.length) { try { await api('/api/v1/scan', 'POST', {}); } catch(e){} }
+    if (files.length || dups.length) {
+      setBusy(true, '撤销：重新扫描曲库以恢复记录…');
+      try { await api('/api/v1/scan', 'POST', {}); } catch(e){}
+    }
     c.undo = []; saveCfg(c);
-    alert('撤销完成' + (files.length ? '，已重新扫描' : ''));
+    alert('撤销完成' + ((files.length || dups.length) ? '，已重新扫描（物理文件未删时可恢复记录）' : ''));
   } catch(e) { alert('撤销失败：' + e.message); }
   setBusy(false, '');
 }
@@ -325,13 +445,22 @@ async function undo(){
 function applyModeUI(mode){
   document.getElementById('metaOpts').style.display = mode === 'meta' ? '' : 'none';
   document.getElementById('fileOpts').style.display = mode === 'file' ? '' : 'none';
+  document.getElementById('dedupOpts').style.display = mode === 'dedup' ? '' : 'none';
+  // 合并重复不需要「整理范围」和「试运行」选项（范围由指纹组决定；试运行在页面里单独预览）
+  var scopeCard = document.getElementById('scopeCard');
+  if (scopeCard) scopeCard.style.display = mode === 'dedup' ? 'none' : '';
+  var dryRow = document.getElementById('dryRow');
+  if (dryRow) dryRow.style.display = mode === 'dedup' ? 'none' : '';
+  var btnRun = document.getElementById('btnRun');
+  if (btnRun) btnRun.textContent = mode === 'dedup' ? '🔍 查找重复曲目' : '🚀 开始整理';
 }
 (async function init(){
   try { var t = window.SongloftPlugin && window.SongloftPlugin.getTheme && window.SongloftPlugin.getTheme();
     if (t === 'dark') document.documentElement.style.colorScheme = 'dark'; } catch(e){}
   var c0 = loadCfg();
   try {
-    var mEl = document.querySelector('input[name=mode][value=' + (c0.mode === 'file' ? 'file' : 'meta') + ']');
+    var savedMode = (c0.mode === 'file' || c0.mode === 'dedup') ? c0.mode : 'meta';
+    var mEl = document.querySelector('input[name=mode][value=' + savedMode + ']');
     if (mEl) mEl.checked = true;
     var fEl = document.querySelector('input[name=fmode][value=' + (c0.fmode === 'ta' ? 'ta' : 'at') + ']');
     if (fEl) fEl.checked = true;
@@ -340,6 +469,7 @@ function applyModeUI(mode){
   if (c0.keepIndex) document.getElementById('keepIndex').checked = true;
   if (c0.groupByArtist === false) document.getElementById('groupByArtist').checked = false;
   if (c0.dryRun === false) document.getElementById('dryRun').checked = false;
+  if (c0.dedupDeleteFiles) document.getElementById('dedupDeleteFiles').checked = true;
   applyModeUI(currentMode());
   document.querySelectorAll('input[name=mode]').forEach(function(el){
     el.addEventListener('change', function(){ applyModeUI(el.value); });

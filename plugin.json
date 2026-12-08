@@ -1,8 +1,8 @@
 {
   "$schema": "https://raw.githubusercontent.com/songloft-org/plugin-toolchain/main/schemas/plugin.schema.json",
   "name": "歌曲信息整理",
-  "version": "0.2.2",
-  "description": "修正曲库脏元数据（歌名/歌手清洗并写库+写标签）、按歌手归拢目录、批量规范命名，支持试运行预览、逐层目录范围与一键撤销。",
+  "version": "0.3.0",
+  "description": "修正曲库脏元数据（清洗并写库+写标签）、按歌手归拢目录、批量规范命名、按音频指纹一键合并重复曲目，支持试运行预览、逐层目录范围与一键撤销。",
   "author": "514475844",
   "homepage": "https://github.com/514475844/songloft-plugin-song-organizer",
   "license": "Apache-2.0",
@@ -32,7 +32,7 @@
     "static/"
   ],
   "updateUrl": "https://raw.githubusercontent.com/514475844/songloft-plugin-song-organizer/main/plugin.json",
-  "download_url": "https://github.com/514475844/songloft-plugin-song-organizer/releases/download/v0.2.2/song-organizer.jsplugin.zip",
+  "download_url": "https://github.com/514475844/songloft-plugin-song-organizer/releases/download/v0.3.0/song-organizer.jsplugin.zip",
   "entryHash": "b892a2f7547821a346a5e592e216fc098c33bbf7759cbed7e178b6fcd3d014f1",
-  "zipHash": "377c0119d9dbc3a130623523541b29e9ea801f4b5a0a0c57f19a0ecec3c63114"
+  "zipHash": "1f45be316926171b82080e69be419ce12e903de6f9d9a62668c5572740c0777e"
 }
