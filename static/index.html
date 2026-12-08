@@ -34,18 +34,31 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
 </head>
 <body>
 <h1>🎵 歌曲信息整理</h1>
-<div class="sub">信息来源优先级：库内标签 → 文件名「歌名 - 作者」→ 父目录名兜底；解析不出的跳过不猜。</div>
+<div class="sub">元数据修正：直接改曲库歌名/歌手并同步音频标签（重扫描不回退）；文件整理：规范文件名并归拢目录。均带试运行与撤销。</div>
 
 <div class="card">
-  <fieldset><legend>命名模式（单选）</legend>
+  <fieldset><legend>模式（单选）</legend>
     <div class="row">
-      <label><input type="radio" name="mode" value="ta" checked> 歌名 - 作者</label>
-      <label><input type="radio" name="mode" value="at"> 作者 - 歌名</label>
+      <label><input type="radio" name="mode" value="meta" checked> <b>元数据修正</b>（治歌词匹配，改库字段+写标签）</label>
+      <label><input type="radio" name="mode" value="file"> 文件整理（重命名+按歌手归目录）</label>
     </div>
   </fieldset>
-  <div class="row">
-    <label><input type="checkbox" id="keepIndex"> 保留原序号（03.原文件名 → 03.歌名 - 作者）</label>
-    <label><input type="checkbox" id="groupByArtist" checked> 相同歌手归入同一目录</label>
+  <div id="metaOpts">
+    <div class="row">
+      <label><input type="checkbox" id="stripNoise" checked> 去标题后缀噪声（最好听版本 / 无损 / (Live) 等）</label>
+    </div>
+  </div>
+  <div id="fileOpts" style="display:none">
+    <fieldset><legend>命名模式（单选）</legend>
+      <div class="row">
+        <label><input type="radio" name="fmode" value="ta" checked> 歌名 - 作者</label>
+        <label><input type="radio" name="fmode" value="at"> 作者 - 歌名</label>
+      </div>
+    </fieldset>
+    <div class="row">
+      <label><input type="checkbox" id="keepIndex"> 保留原序号（03.原文件名 → 03.歌名 - 作者）</label>
+      <label><input type="checkbox" id="groupByArtist" checked> 相同歌手归入同一目录</label>
+    </div>
   </div>
   <div class="row">
     <label><input type="checkbox" id="dryRun" checked> 试运行（只预览，不落盘）</label>
@@ -72,8 +85,11 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
   <div id="out"></div>
 </div>
 
+<script src="core.js"></script>
 <script>
 'use strict';
+var C = window.OrgCore;
+
 /* ---------- 鉴权（与 now-playing 相同的三级回退） ---------- */
 function token(){
   var q = new URLSearchParams(location.search).get('access_token');
@@ -94,48 +110,23 @@ function api(path, method, body){
     });
 }
 
-/* ---------- 工具 ---------- */
-const GENERIC = {'download':'','music':'','cache':'','tmp':'','歌曲':'','专辑':'','新建文件夹':'','download (1)':''};
-function cleanTitle(t){
-  return (t||'').replace(/^\s*(?:\d+\s*[.、\-_]\s*)+/, '')
-                .replace(/\s+[-–—]\s+[^-–—]{1,24}\s*$/, '').trim();
-}
-function keepPrefix(stem){
-  var m = stem.match(/^\s*((?:\d+\s*[.、\-_]\s*)+)/);
-  return m ? m[1].trim() : '';
-}
-function safeSeg(s){ return (s||'').replace(/[\\/:*?"<>|]/g, '_').trim(); }
-function normKey(s){ return (s||'').replace(/^﻿/, '').trim().toLowerCase(); }
-
-/* 从 file_path 解析 (title, artist)，返回 {title, artist} 或 {skip:true, reason} */
-function parseOne(fp, title, artist){
-  var parts = fp.replace(/\\/g,'/').split('/');
-  var stem = parts[parts.length-1].replace(/\.[^.]+$/, '');
-  var parent = parts.length >= 3 ? parts[parts.length-2] : '';
-  var a = (artist||'').trim();
-  var t = cleanTitle(title || stem);
-  if (!t || /[\ufffd]/.test(t)) return {skip:true, reason:'标题缺失或乱码'};
-  if (!a && / [-–—] /.test(stem)) {
-    var i = stem.search(/ [-–—] /);
-    var l = stem.slice(0, i), r = stem.slice(i+3).trim();
-    if (r && r.length <= 24 && l.trim()) { t = cleanTitle(l); a = r; }
-  }
-  if (!a && parent && !GENERIC[normKey(parent)]) a = parent.trim();
-  if (!a) return {skip:true, reason:'找不到歌手（标签/文件名/父目录均无）'};
-  if (!t) return {skip:true, reason:'找不到歌名'};
-  return {title:t, artist:a};
-}
-
 /* ---------- 状态 ---------- */
-var CFG_KEY = 'song-organizer-cfg-v1';
+var CFG_KEY = 'song-organizer-cfg-v2';
 var allSongs = [], scopes = [];
 function loadCfg(){
   try { return JSON.parse(localStorage.getItem(CFG_KEY)||'{}'); } catch(e){ return {}; }
 }
 function saveCfg(c){ try{ localStorage.setItem(CFG_KEY, JSON.stringify(c)); }catch(e){} }
+function currentMode(){
+  var el = document.querySelector('input[name=mode]:checked');
+  return el ? el.value : 'meta';
+}
 function cfg(){
   var c = loadCfg();
-  c.mode = (document.querySelector('input[name=mode]:checked')||{}).value || 'ta';
+  c.mode = currentMode();
+  c.stripNoise = document.getElementById('stripNoise').checked;
+  var fm = document.querySelector('input[name=fmode]:checked');
+  c.fmode = fm ? fm.value : 'ta';
   c.keepIndex = document.getElementById('keepIndex').checked;
   c.groupByArtist = document.getElementById('groupByArtist').checked;
   c.dryRun = document.getElementById('dryRun').checked;
@@ -145,57 +136,27 @@ function cfg(){
   return c;
 }
 
-/* ---------- 范围推导 ---------- */
-function scopeOf(fp){
-  var p = fp.replace(/\\/g,'/').split('/');
-  if (p.length >= 3) return p[1] + '/' + p[2];
-  if (p.length === 2) return p[1];
-  return '(根目录)';
-}
-function inScopes(fp, sel){
-  var s = scopeOf(fp);
-  return sel.indexOf(s) >= 0;
-}
-
-/* ---------- 目标路径 ---------- */
-function buildPlans(cfg){
-  var used = {}, plans = [], skipped = [];
-  allSongs.forEach(function(s){
-    if (!inScopes(s.file_path||'', cfg.scopes)) return;
-    var p = s.file_path.replace(/\\/g,'/').split('/');
-    /* [FIX] organize 的 target_path 相对 music 根（API 会自动补 music/ 前缀），
-       实测带 music/ 前缀会生成 music/music/ 双层目录 */
-    var rel = (p[0] === 'music') ? p.slice(1) : p;
-    var ext = (s.file_path.match(/\.([A-Za-z0-9]+)$/) || [,''])[1];
-    var r = parseOne(s.file_path, s.title, s.artist);
-    if (r.skip) { skipped.push({title:(s.title||p[p.length-1]), reason:r.reason}); return; }
-    var pre = cfg.keepIndex ? keepPrefix(p[p.length-1].replace(/\.[^.]+$/,'')) : '';
-    if (pre) pre += ' ';
-    var base = (cfg.mode === 'at') ? (r.artist + ' - ' + r.title) : (r.title + ' - ' + r.artist);
-    var dir;
-    if (cfg.groupByArtist) {
-      dir = rel.slice(0, 1).join('/') + '/' + safeSeg(r.artist);   // download/<歌手>
-    } else {
-      dir = rel.slice(0, rel.length-1).join('/');
-    }
-    var fname = safeSeg(pre + base);
-    var target = dir + '/' + fname + (ext ? '.' + ext : '');
-    if (target === s.file_path) return;                       // 已是目标名
-    var k = normKey(target), d = 1;
-    while (used[k] || target === s.file_path) {               // 批内同名去重
-      d++;
-      target = dir + '/' + fname + ' (' + d + ')' + (ext ? '.' + ext : '');
-      k = normKey(target);
-      if (d > 50) break;
-    }
-    used[k] = 1;
-    plans.push({id: s.id, from: s.file_path, to: target});
-  });
-  return {plans: plans, skipped: skipped};
-}
-
 /* ---------- 渲染 ---------- */
 function esc(s){ return (s||'').replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+function renderMetaPreview(res){
+  var h = '<div class="stat">共 <b>' + res.plans.length + '</b> 首待修正，跳过 <b>' + res.skipped.length + '</b> 首' +
+          (res.plans.length ? '（未落盘，确认无误后取消试运行再执行）' : '') + '</div>';
+  if (res.skipped.length) {
+    h += '<div class="stat warn">跳过清单：</div><div>' + res.skipped.slice(0,80).map(function(x){
+      return '<span class="tag">' + esc(x.title) + ' —— ' + esc(x.reason) + '</span>'; }).join('') + '</div>';
+  }
+  if (res.plans.length) {
+    h += '<table><tr><th>#</th><th>原歌名 / 原歌手</th><th>→</th><th>新歌名 / 新歌手</th></tr>' +
+      res.plans.slice(0, 400).map(function(x, i){
+        return '<tr><td>' + (i+1) + '</td><td>' + esc(x.old_title) + ' / ' + esc(x.old_artist || '（空）') +
+               '</td><td>→</td><td>' + esc(x.title) + ' / ' + esc(x.artist) + '</td></tr>';
+      }).join('') + '</table>' +
+      (res.plans.length > 400 ? '<div class="sub">（仅显示前 400 行）</div>' : '');
+  }
+  document.getElementById('out').innerHTML = h;
+}
+
 function renderPreview(res){
   var h = '<div class="stat">共 <b>' + res.plans.length + '</b> 首待整理，跳过 <b>' +
           res.skipped.length + '</b> 首' + (res.plans.length ? '（未落盘，确认无误后取消试运行再执行）' : '') + '</div>';
@@ -206,12 +167,25 @@ function renderPreview(res){
   if (res.plans.length) {
     h += '<table><tr><th>#</th><th>原路径</th><th>→</th><th>新路径</th></tr>' +
       res.plans.slice(0, 400).map(function(x, i){
-        return '<tr><td>' + (i+1) + '</td><td>' + esc(x.from) + '</td><td>→</td><td>' + esc(x.to) + '</td></tr>';
+        return '<tr><td>' + (i+1) + '</td><td>' + esc(x.from) + '</td><td>→</td><td>' + esc(x.target_path) + '</td></tr>';
       }).join('') + '</table>' +
       (res.plans.length > 400 ? '<div class="sub">（仅显示前 400 行）</div>' : '');
   }
   document.getElementById('out').innerHTML = h;
 }
+
+function renderMetaRun(res){
+  var h = '<div class="stat ok">✔ 已修正 <b>' + res.ok + '</b> / ' + res.total +
+          '，失败 ' + res.fail + '，跳过 ' + res.skipped.length + '。</div>';
+  if (res.failList.length)
+    h += '<div class="stat warn">失败明细：</div><div>' + res.failList.slice(0,40).map(function(x){
+      return '<span class="tag">' + esc(x.name) + ' —— ' + esc(x.reason) + '</span>'; }).join('') + '</div>';
+  if (res.skipped.length)
+    h += '<div class="stat warn">跳过清单：</div><div>' + res.skipped.slice(0,80).map(function(x){
+      return '<span class="tag">' + esc(x.title) + ' —— ' + esc(x.reason) + '</span>'; }).join('') + '</div>';
+  document.getElementById('out').innerHTML = h;
+}
+
 function renderRun(res){
   var h = '<div class="stat ok">✔ 已处理 <b>' + res.ok + '</b> / ' + res.total +
           '，失败 ' + res.fail + '，跳过 ' + res.skipped.length + '，已触发重新扫描。</div>';
@@ -230,88 +204,163 @@ function setBusy(b, txt){
   document.getElementById('status').textContent = txt || '';
   document.getElementById('bar').style.display = b ? 'block' : 'none';
 }
+function setProgress(done, total){
+  document.querySelector('#bar>div').style.width = Math.round(done * 100 / Math.max(total, 1)) + '%';
+}
+
+async function loadSongs(){
+  var data = await api('/api/v1/songs?limit=5000');
+  allSongs = data.songs || [];
+  return allSongs;
+}
+
+/* 元数据修正：逐条 PUT /songs/{id}/tags（写库 + 写音频标签 + 人工编辑标记） */
+async function runMeta(cfgv, res){
+  var okN = 0, failN = 0, failList = [], undo = [];
+  for (var i = 0; i < res.plans.length; i++) {
+    var p = res.plans[i];
+    setBusy(true, '修正中… ' + (i+1) + '/' + res.plans.length + '  ' + p.title);
+    try {
+      await api('/api/v1/songs/' + p.id + '/tags', 'PUT', { title: p.title, artist: p.artist });
+      okN++;
+      undo.push({ kind: 'meta', id: p.id, title: p.title, artist: p.artist,
+                  old_title: p.old_title, old_artist: p.old_artist });
+    } catch(e) { failN++; failList.push({ name: p.old_title + ' / ' + p.old_artist, reason: e.message }); }
+    setProgress(i + 1, res.plans.length);
+  }
+  saveUndo(undo);
+  renderMetaRun({ok: okN, fail: failN, total: res.plans.length, failList: failList, skipped: res.skipped});
+}
+
+/* 文件整理：POST /songs/organize（target_path 相对 music 根） */
+async function runFile(cfgv, res){
+  var okN = 0, failN = 0, failList = [], undo = [];
+  var batches = [];
+  for (var i = 0; i < res.plans.length; i += 100) batches.push(res.plans.slice(i, i+100));
+  for (var b = 0; b < batches.length; b++) {
+    setBusy(true, '执行中… 第 ' + (b+1) + '/' + batches.length + ' 批');
+    var st;
+    try { st = await api('/api/v1/songs/organize', 'POST', batches[b]); }
+    catch(e) { st = batches[b].map(function(x){ return {id: x.id, status: 'error: ' + e.message}; }); }
+    (Array.isArray(st) ? st : []).forEach(function(r){
+      var plan = batches[b].filter(function(x){ return x.id === r.id; })[0];
+      if (r.status === 'ok') {
+        okN++;
+        if (plan) undo.push({ kind: 'file', id: r.id, from: plan.from, to: r.file_path || plan.target_path });
+      } else {
+        failN++;
+        failList.push({ name: plan ? plan.from : ('id=' + r.id), reason: r.error || r.status || 'unknown' });
+      }
+    });
+    setProgress(b + 1, batches.length);
+  }
+  try { await api('/api/v1/scan', 'POST', {}); } catch(e){}
+  saveUndo(undo);
+  renderRun({ok: okN, fail: failN, total: res.plans.length, failList: failList, skipped: res.skipped});
+}
+
+function saveUndo(undo){
+  if (!undo.length) return;
+  try {
+    var prev = loadCfg(); prev.undo = undo.slice(-2000); saveCfg(prev);
+  } catch(e){}
+}
+
 async function run(){
   var cfgv = cfg();
   if (!cfgv.scopes.length) { alert('请至少勾选一个整理范围'); return; }
   saveCfg(cfgv);
   setBusy(true, '加载曲库…');
   try {
-    var data = await api('/api/v1/songs?limit=5000');
-    allSongs = data.songs || [];
-    var res = buildPlans(cfgv);
-    if (!res.plans.length) { renderPreview(res); setBusy(false, '没有需要整理的歌曲'); return; }
-    if (cfgv.dryRun) { renderPreview(res); setBusy(false, '试运行完成（未落盘）'); return; }
-    /* 真执行：串行分批，每批 ≤100 */
-    var okN = 0, failN = 0, failList = [], undo = [];
-    var batches = [];
-    for (var i = 0; i < res.plans.length; i += 100) batches.push(res.plans.slice(i, i+100));
-    for (var b = 0; b < batches.length; b++) {
-      setBusy(true, '执行中… 第 ' + (b+1) + '/' + batches.length + ' 批');
-      var st = await api('/api/v1/songs/organize', 'POST', batches[b]);
-      (st || []).forEach(function(r){
-        if (r.status === 'ok') {
-          okN++;
-          var plan = batches[b].filter(function(x){ return x.id === r.id; })[0];
-          if (plan) undo.push({id: r.id, from: plan.from, to: r.file_path || plan.to});
-        } else { failN++; failList.push({name: (plan2name(batches[b], r.id)), reason: r.status || 'unknown'}); }
-      });
-      document.querySelector('#bar>div').style.width = Math.round((b+1)*100/batches.length) + '%';
+    await loadSongs();
+    var res;
+    if (cfgv.mode === 'meta') {
+      res = C.buildMetaPlans(allSongs, cfgv.scopes, { noise: cfgv.stripNoise });
+      if (!res.plans.length) { renderMetaPreview(res); setBusy(false, '没有需要修正的歌曲'); return; }
+      if (cfgv.dryRun) { renderMetaPreview(res); setBusy(false, '试运行完成（未落盘）'); return; }
+      await runMeta(cfgv, res);
+    } else {
+      res = C.buildFilePlans(allSongs, cfgv.scopes, { noise: cfgv.stripNoise, mode: cfgv.fmode, keepIndex: cfgv.keepIndex, groupByArtist: cfgv.groupByArtist });
+      if (!res.plans.length) { renderPreview(res); setBusy(false, '没有需要整理的歌曲'); return; }
+      if (cfgv.dryRun) { renderPreview(res); setBusy(false, '试运行完成（未落盘）'); return; }
+      await runFile(cfgv, res);
     }
-    try { await api('/api/v1/scan', 'POST', {}); } catch(e){}
-    try {
-      var prev = loadCfg(); prev.undo = undo.slice(-2000); saveCfg(prev);
-    } catch(e){}
-    renderRun({ok: okN, fail: failN, total: res.plans.length, failList: failList, skipped: res.skipped});
     setBusy(false, '完成');
   } catch(e) {
     setBusy(false, '出错：' + e.message);
     document.getElementById('out').innerHTML = '<div class="stat warn">出错：' + esc(e.message) + '</div>';
   }
 }
-function plan2name(batch, id){
-  var p = batch.filter(function(x){ return x.id === id; })[0];
-  return p ? p.from : ('id=' + id);
-}
+
 async function undo(){
   var c = loadCfg();
   if (!c.undo || !c.undo.length) { alert('没有可撤销的记录'); return; }
-  if (!confirm('将上次执行的 ' + c.undo.length + ' 首歌移回原路径，继续？')) return;
+  var kinds = {};
+  c.undo.forEach(function(x){ kinds[x.kind] = (kinds[x.kind]||0)+1; });
+  var desc = Object.keys(kinds).map(function(k){ return k === 'meta' ? '元数据 ' + kinds[k] + ' 首' : '文件 ' + kinds[k] + ' 首'; }).join('、');
+  if (!confirm('将撤销上次执行（' + desc + '），继续？')) return;
   setBusy(true, '撤销中…');
   try {
-    var batch = c.undo.map(function(x){ return {id: x.id, target_path: x.from}; });
-    for (var i = 0; i < batch.length; i += 100) {
-      await api('/api/v1/songs/organize', 'POST', batch.slice(i, i+100));
+    var metas = c.undo.filter(function(x){ return x.kind === 'meta'; });
+    var files = c.undo.filter(function(x){ return x.kind === 'file'; });
+    for (var i = 0; i < metas.length; i++) {
+      setBusy(true, '撤销元数据… ' + (i+1) + '/' + metas.length);
+      try { await api('/api/v1/songs/' + metas[i].id + '/tags', 'PUT', C.metaUndoBody(metas[i])); }
+      catch(e) { /* 单条失败继续 */ }
+      setProgress(i + 1, metas.length + files.length);
     }
-    try { await api('/api/v1/scan', 'POST', {}); } catch(e){}
+    for (var j = 0; j < files.length; j += 100) {
+      var batch = files.slice(j, j+100).map(C.fileUndoItem);
+      try { await api('/api/v1/songs/organize', 'POST', batch); } catch(e) {}
+      setProgress(Math.min(metas.length + j + 100, metas.length + files.length), metas.length + files.length);
+    }
+    if (files.length) { try { await api('/api/v1/scan', 'POST', {}); } catch(e){} }
     c.undo = []; saveCfg(c);
-    alert('撤销完成，已重新扫描');
+    alert('撤销完成' + (files.length ? '，已重新扫描' : ''));
   } catch(e) { alert('撤销失败：' + e.message); }
   setBusy(false, '');
 }
 
 /* ---------- 初始化 ---------- */
+function applyModeUI(mode){
+  document.getElementById('metaOpts').style.display = mode === 'meta' ? '' : 'none';
+  document.getElementById('fileOpts').style.display = mode === 'file' ? '' : 'none';
+}
 (async function init(){
   try { var t = window.SongloftPlugin && window.SongloftPlugin.getTheme && window.SongloftPlugin.getTheme();
     if (t === 'dark') document.documentElement.style.colorScheme = 'dark'; } catch(e){}
   var c0 = loadCfg();
-  if (c0.mode) document.querySelector('input[name=mode][value=' + c0.mode + ']').checked = true;
+  try {
+    var mEl = document.querySelector('input[name=mode][value=' + (c0.mode === 'file' ? 'file' : 'meta') + ']');
+    if (mEl) mEl.checked = true;
+    var fEl = document.querySelector('input[name=fmode][value=' + (c0.fmode === 'at' ? 'at' : 'ta') + ']');
+    if (fEl) fEl.checked = true;
+  } catch(e){}
+  if (c0.stripNoise === false) document.getElementById('stripNoise').checked = false;
   if (c0.keepIndex) document.getElementById('keepIndex').checked = true;
   if (c0.groupByArtist === false) document.getElementById('groupByArtist').checked = false;
   if (c0.dryRun === false) document.getElementById('dryRun').checked = false;
+  applyModeUI(currentMode());
+  document.querySelectorAll('input[name=mode]').forEach(function(el){
+    el.addEventListener('change', function(){ applyModeUI(el.value); });
+  });
   document.getElementById('allScopes').addEventListener('change', function(e){
     document.querySelectorAll('#scopes input[data-scope]').forEach(function(x){ x.checked = e.target.checked; });
   });
   setBusy(true, '加载曲库与目录…');
   try {
-    var data = await api('/api/v1/songs?limit=5000');
-    allSongs = data.songs || [];
+    await loadSongs();
     var set = {};
-    allSongs.forEach(function(s){ if (s.file_path) set[scopeOf(s.file_path)] = 1; });
+    allSongs.forEach(function(s){
+      C.scopeOf(s.file_path).forEach(function(sc){ set[sc] = 1; });
+    });
     scopes = Object.keys(set).sort();
     var saved = c0.scopes || [];
     document.getElementById('scopes').innerHTML = scopes.map(function(s){
       var on = !saved.length || saved.indexOf(s) >= 0;
-      return '<label><input type="checkbox" data-scope="' + esc(s) + '"' + (on ? ' checked' : '') + '> ' + esc(s) + '</label>';
+      var depth = (s.match(/\//g) || []).length;
+      var pad = depth ? 'padding-left:' + (depth * 16) + 'px' : '';
+      return '<label style="' + pad + '"><input type="checkbox" data-scope="' + esc(s) + '"' + (on ? ' checked' : '') + '> ' + esc(s) + '</label>';
     }).join('');
     document.getElementById('scopeCount').textContent = '共 ' + scopes.length + ' 个目录 / ' + allSongs.length + ' 首歌';
   } catch(e) {
