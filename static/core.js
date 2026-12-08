@@ -35,12 +35,7 @@
 
   /* 剥多层序号前缀：82. / 10.011. / 03 - / 3、 */
   var INDEX_RE = /^\s*(?:\d+\s*[.、\-_]\s*)+/;
-  /* 剥「空格 - 空格」形式的尾部歌手（1-24 字），避免误伤 Butter-Fly */
-  var TAIL_ARTIST_RE = /\s+[-–—]\s+[^-–—]{1,24}\s*$/;
-
-  function cleanTitle(t) {
-    return (t || '').replace(INDEX_RE, '').replace(TAIL_ARTIST_RE, '').trim();
-  }
+  function stripIndex(t) { return (t || '').replace(INDEX_RE, ''); }
 
   function keepPrefix(stem) {
     var m = (stem || '').match(INDEX_RE);
@@ -52,7 +47,8 @@
     '完整版?|纯享(?:版)?|现场(?:版)?|歌词版|官方(?:MV|完整版?)?|高清MV|伴奏版?|动效版?';
   var NOISE_TAIL_RE = new RegExp('[\\s·\\-_]*(' + NOISE_WORDS + ')$');
   var NOISE_PAREN_RE = new RegExp('[\\s]*[（(]([^（）()]{1,16})[）)]$');
-  var NOISE_PAREN_WORDS = new RegExp('^(?:' + NOISE_WORDS + '|(?:Live|live|Remix|Cover|DJ|MV|HD|伴奏|翻唱|合唱)版?)$');
+  var NOISE_PAREN_WORDS = new RegExp('^(?:' + NOISE_WORDS +
+    '|(?:Live|live|Remix|Cover|DJ|MV|HD|伴奏|翻唱|合唱|Full|Long|Short|TV|Game|Extend(?:ed)?|Ver(?:sion)?\\.?)版?)$');
 
   function stripNoise(t) {
     var prev = null, cur = (t || '').trim();
@@ -91,6 +87,37 @@
     return null;
   }
 
+  /* 按「空格-空格」连字符切段（Butter-Fly、44teru-k 这类词内连字符不受影响） */
+  function splitDash(t) {
+    if (!t || !/\s[-–—]\s/.test(t)) return null;
+    var segs = t.split(/\s+[-–—]\s+/)
+      .map(function (s) { return s.trim(); })
+      .filter(function (s) { return !!s; });
+    return segs.length >= 2 ? segs : null;
+  }
+
+  /* 「A - B」证据匹配：一端命中歌手/父目录提示才拆，绝不盲剥 */
+  function dashMatch(segs, hints) {
+    if (!segs || segs.length < 2) return null;
+    var head = segs[0], tail = segs[segs.length - 1];
+    for (var i = 0; i < hints.length; i++) {
+      var kh = normKey(hints[i]);
+      if (!kh) continue;
+      /* 头部命中 → 歌手 - 歌名 */
+      if (normKey(head) === kh && segs.slice(1).join(' - ').trim())
+        return { title: segs.slice(1).join(' - '), artist: hints[i] };
+      /* 尾部命中 → 歌名 - 歌手 */
+      if (normKey(tail) === kh && segs.slice(0, -1).join(' - ').trim())
+        return { title: segs.slice(0, -1).join(' - '), artist: hints[i] };
+      /* 尾段含提示词为独立词（如「林俊杰 _ 金莎」）：整段留作歌手，保住合作者信息 */
+      var toks = tail.split(/[\s_·|]+/);
+      for (var j = 0; j < toks.length; j++)
+        if (normKey(toks[j]) === kh && tail.length <= 40)
+          return { title: segs.slice(0, -1).join(' - '), artist: tail };
+    }
+    return null;
+  }
+
   /* 从 file_path 取文件名主干与父目录 */
   function stemOf(fp) {
     var parts = (fp || '').replace(/\\/g, '/').split('/');
@@ -107,55 +134,70 @@
     opts = opts || {};
     var fp = song.file_path || '';
     var st = stemOf(fp);
-    var rawTitle = (song.title || '').trim();
+    var rawTitle = (song.title || '').trim().replace(/\.(mp3|flac|m4a|wav|ape|ogg|aac|wma)$/i, '');
     var rawArtist = (song.artist || '').trim();
 
-    var a = isJunkArtist(rawArtist) ? '' : rawArtist;
+    var a = (isJunkArtist(rawArtist) || /[\ufffd]/.test(rawArtist)) ? '' : rawArtist;
     var t = rawTitle;
+    var hints = [];
+    if (a) hints.push(a);
+    if (st.parent && !GENERIC_DIRS[normKey(st.parent)] && !/[\ufffd]/.test(st.parent)) hints.push(st.parent);
 
-    /* B站特有格式「《歌名》 - 歌手 后缀」：书名号开头，切出的尾段是歌手候选
-       （仅当库歌手缺失/为垃圾值时采用，库歌手可用时保留库值） */
+    /* B站特有格式「《歌名》 - 尾段」：书名号内容即歌名，
+       尾段仅当库歌手缺失时作候选（库歌手可用时保留库值） */
     var biliM = rawTitle.match(/^《(.+?)》\s*[-–—]\s*(.+)$/);
     if (biliM) {
       t = biliM[1].trim();
       if (!a) {
-        var cand = stripNoise(biliM[2].trim());
+        var cand = stripNoise(stripBookBrackets(biliM[2].trim()));
         if (cand && cand.length <= 24 && !isJunkArtist(cand)) a = cand;
       }
-      t = cleanTitle(t);
     } else {
-      t = cleanTitle(rawTitle || st.stem);
-    }
-    if (!t || /[\ufffd]/.test(t)) return { skip: true, reason: '标题缺失或乱码' };
-
-    /* 歌手兜底 1：文件名「歌名 - 作者」（带空格的连字符） */
-    if (!a && /\s[-–—]\s/.test(st.stem)) {
-      var i = st.stem.search(/\s[-–—]\s/);
-      var l = st.stem.slice(0, i), r = st.stem.slice(i + 3).trim();
-      if (r && r.length <= 24 && l.trim() && !isJunkArtist(r)) { t = cleanTitle(l); a = r; }
-    }
-    /* 歌手兜底 2：连写拆分（库歌手/父目录提示） */
-    if (!a || normKey(t) === normKey(rawTitle)) {
-      var hints = [];
-      if (a) hints.push(a);
-      if (st.parent && !GENERIC_DIRS[normKey(st.parent)]) hints.push(st.parent);
-      var sp = splitCombined(rawTitle, hints);
-      if (sp && !isJunkArtist(sp.artist)) {
-        t = cleanTitle(sp.title);
-        if (opts.noise !== false) t = stripNoise(stripBookBrackets(t));
-        if (t) a = sp.artist;
+      t = stripIndex(rawTitle || st.stem);
+      /* 「A - B」证据拆分：一端命中歌手/父目录才拆，绝不盲剥，
+         避免把「歌手 - 歌名」的正常标题改坏 */
+      var hit = dashMatch(splitDash(t), hints);
+      if (hit) {
+        t = hit.title;
+        var ha = hit.artist;
+        if (ha && !isJunkArtist(ha) &&
+            (!a || normKey(ha).indexOf(normKey(a)) >= 0 || normKey(a).indexOf(normKey(ha)) >= 0)) a = ha;
+      } else {
+        /* 无空格连写拆分（同样需证据） */
+        var sp = splitCombined(t, hints);
+        if (sp && !isJunkArtist(sp.artist)) { t = sp.title; if (!a) a = sp.artist; }
       }
     }
-    /* 歌手兜底 3：父目录名 */
-    if (!a && st.parent && !GENERIC_DIRS[normKey(st.parent)] && !isJunkArtist(st.parent)) a = st.parent.trim();
-    if (!a) return { skip: true, reason: '找不到歌手（标签/文件名/父目录均无）' };
+    /* 歌手兜底 1：库歌手缺失时用文件名。父目录命中头部 → 「歌手 - 歌名」；
+       否则按下载惯例「歌名 - 作者」取尾段 */
+    if (!a) {
+      var ssegs = splitDash(st.stem);
+      if (ssegs) {
+        var r2 = ssegs[ssegs.length - 1];
+        var head2 = ssegs.slice(0, -1).join(' - ').trim();
+        var pKey = (st.parent && !GENERIC_DIRS[normKey(st.parent)]) ? normKey(st.parent) : '';
+        if (pKey && normKey(ssegs[0]) === pKey && ssegs.slice(1).join(' - ').trim()) {
+          t = stripIndex(ssegs.slice(1).join(' - '));
+          a = st.parent.trim();
+        } else if (r2 && r2.length <= 24 && !isJunkArtist(r2) && head2) {
+          t = stripIndex(head2);
+          a = r2;
+        }
+      }
+    }
+    if (!t || /[\ufffd]/.test(t)) return { skip: true, reason: '标题缺失或乱码' };
 
     /* 标题清洗与噪声剥离（书名号是纯装饰，总是剥；后缀噪声由开关控制） */
     t = stripBookBrackets(t).trim();
     if (opts.noise !== false) { t = stripNoise(t); }
     if (!t || t.length < 1) return { skip: true, reason: '清洗后标题为空' };
+
+    /* 歌手兜底 2：父目录名 */
+    if (!a && st.parent && !GENERIC_DIRS[normKey(st.parent)] && !isJunkArtist(st.parent) && !/[\ufffd]/.test(st.parent)) a = st.parent.trim();
+    if (!a) return { skip: true, reason: '找不到歌手（标签/文件名/父目录均无）' };
+
     /* 连写没拆开：保持原样瞎整理只会更乱，交人工 */
-    if (/[-–—]/.test(t) && !/\s[-–—]\s/.test(t) && normKey(t) === normKey(rawTitle)) {
+    if (/[-–—]/.test(t) && !/\s[-–—]\s/.test(t) && normKey(t) === normKey(stripIndex(rawTitle || st.stem))) {
       return { skip: true, reason: '标题含连写（如 歌手-歌名）无法可靠拆分，需人工处理' };
     }
     return { title: t, artist: a };
@@ -277,11 +319,13 @@
   return {
     normKey: normKey,
     isJunkArtist: isJunkArtist,
-    cleanTitle: cleanTitle,
+    stripIndex: stripIndex,
     keepPrefix: keepPrefix,
     stripNoise: stripNoise,
     stripBookBrackets: stripBookBrackets,
     splitCombined: splitCombined,
+    splitDash: splitDash,
+    dashMatch: dashMatch,
     parseSong: parseSong,
     scopeOf: scopesOf,
     inScopes: inScopes,

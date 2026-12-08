@@ -4,18 +4,24 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const C = require('../static/core.js');
 
-/* ---------- cleanTitle ---------- */
-test('cleanTitle 剥多层序号前缀', () => {
-  assert.equal(C.cleanTitle('82.甜秘密'), '甜秘密');
-  assert.equal(C.cleanTitle('10.011. 浮夸'), '浮夸');
-  assert.equal(C.cleanTitle('03 - 你都在'), '你都在');
-  assert.equal(C.cleanTitle('3、晴天'), '晴天');
+/* ---------- 序号前缀 / 证据拆分 ---------- */
+test('stripIndex 剥多层序号前缀', () => {
+  assert.equal(C.stripIndex('82.甜秘密'), '甜秘密');
+  assert.equal(C.stripIndex('10.011. 浮夸'), '浮夸');
+  assert.equal(C.stripIndex('03 - 你都在'), '你都在');
+  assert.equal(C.stripIndex('3、晴天'), '晴天');
 });
 
-test('cleanTitle 剥尾部空格连字歌手，不误伤 Butter-Fly', () => {
-  assert.equal(C.cleanTitle('你都在 - 林俊杰'), '你都在');
-  assert.equal(C.cleanTitle('Butter-Fly'), 'Butter-Fly');
-  assert.equal(C.cleanTitle('Butter-Fly - 和田光司'), 'Butter-Fly');
+test('dashMatch 有证据才拆，绝不盲剥（OSU 误伤回归）', () => {
+  // 头部命中 → 歌手 - 歌名
+  assert.deepEqual(C.dashMatch(['Nekomata Master', 'squall'], ['Nekomata Master']),
+    { title: 'squall', artist: 'Nekomata Master' });
+  // 无证据 → 不拆
+  assert.equal(C.dashMatch(['Nekomata Master', 'squall'], []), null);
+  // 词内连字符不切段
+  assert.equal(C.splitDash('Butter-Fly'), null);
+  assert.deepEqual(C.dashMatch(C.splitDash('Butter-Fly - 和田光司'), ['和田光司']),
+    { title: 'Butter-Fly', artist: '和田光司' });
 });
 
 /* ---------- stripNoise ---------- */
@@ -123,6 +129,17 @@ test('parseSong: 尾缀含 _ 多人合作整体作为歌手', () => {
   const r = C.parseSong({ title: '期待爱', artist: '', file_path: 'music/download/林俊杰/84.期待爱 - 林俊杰 _ 金莎.mp3' });
   assert.equal(r.title, '期待爱');
   assert.equal(r.artist, '林俊杰 _ 金莎');
+});
+
+/* ---------- OSU「歌手 - 歌名」误伤回归（v0.2.0 曾把歌名剥丢） ---------- */
+test('parseSong: OSU 正常标题按头部歌手拆出歌名', () => {
+  const r = C.parseSong({ title: 'Nekomata Master - squall', artist: 'Nekomata Master', file_path: 'music/OSU音乐/Nekomata Master - squall.mp3' });
+  assert.deepEqual({ title: r.title, artist: r.artist }, { title: 'squall', artist: 'Nekomata Master' });
+});
+
+test('parseSong: 无证据的「A - B」标题不动歌名只剥噪声', () => {
+  const r = C.parseSong({ title: 'S3RL feat Sara - Techno Kitty (Full)', artist: 'S3RL', file_path: 'music/OSU音乐/S3RL feat Sara - Techno Kitty.mp3' });
+  assert.deepEqual({ title: r.title, artist: r.artist }, { title: 'S3RL feat Sara - Techno Kitty', artist: 'S3RL' });
 });
 
 /* ---------- buildMetaPlans ---------- */
