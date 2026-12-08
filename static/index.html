@@ -51,8 +51,8 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
   <div id="fileOpts" style="display:none">
     <fieldset><legend>命名模式（单选）</legend>
       <div class="row">
-        <label><input type="radio" name="fmode" value="ta" checked> 歌名 - 作者</label>
-        <label><input type="radio" name="fmode" value="at"> 作者 - 歌名</label>
+        <label><input type="radio" name="fmode" value="ta"> 歌名 - 作者</label>
+        <label><input type="radio" name="fmode" value="at" checked> 作者 - 歌名</label>
       </div>
     </fieldset>
     <div class="row">
@@ -126,7 +126,7 @@ function cfg(){
   c.mode = currentMode();
   c.stripNoise = document.getElementById('stripNoise').checked;
   var fm = document.querySelector('input[name=fmode]:checked');
-  c.fmode = fm ? fm.value : 'ta';
+  c.fmode = fm ? fm.value : 'at';
   c.keepIndex = document.getElementById('keepIndex').checked;
   c.groupByArtist = document.getElementById('groupByArtist').checked;
   c.dryRun = document.getElementById('dryRun').checked;
@@ -333,7 +333,7 @@ function applyModeUI(mode){
   try {
     var mEl = document.querySelector('input[name=mode][value=' + (c0.mode === 'file' ? 'file' : 'meta') + ']');
     if (mEl) mEl.checked = true;
-    var fEl = document.querySelector('input[name=fmode][value=' + (c0.fmode === 'at' ? 'at' : 'ta') + ']');
+    var fEl = document.querySelector('input[name=fmode][value=' + (c0.fmode === 'ta' ? 'ta' : 'at') + ']');
     if (fEl) fEl.checked = true;
   } catch(e){}
   if (c0.stripNoise === false) document.getElementById('stripNoise').checked = false;
