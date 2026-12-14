@@ -5,31 +5,109 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>歌曲信息整理</title>
 <style>
-:root{--bg:#f6f4f1;--card:#fff;--tx:#2b2b2b;--sub:#8a8a8a;--line:#e8e4df;--pri:#e8848a;--ok:#2f9e8f;--warn:#e08a3c;}
-@media (prefers-color-scheme: dark){:root{--bg:#1b1d22;--card:#24262c;--tx:#e4e4e4;--sub:#9a9a9a;--line:#34373e;}}
+
+:root{
+  color-scheme:dark;
+  --bg:#050812;--panel:rgba(14,22,45,.72);--panel-hi:rgba(22,34,66,.78);
+  --stroke:rgba(125,165,255,.15);--stroke-hi:rgba(90,224,255,.45);
+  --tx:#e9f2ff;--sub:#cfdcf2;--dim:#b9c9e6;
+  --cyan:#3ee6ff;--violet:#a97bff;--pri:#ff6b9d;--ok:#3ee6a8;--warn:#ffc46b;
+  --mono:ui-monospace,"SFMono-Regular","Cascadia Code",Consolas,monospace;
+}
 *{box-sizing:border-box}
-body{margin:0;padding:18px;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--tx);font-size:14px;}
-h1{font-size:19px;margin:0 0 4px}
-.sub{color:var(--sub);font-size:12px;margin-bottom:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
-label{cursor:pointer}
-.row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:6px 0}
-fieldset{border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:8px 10px}
-legend{font-size:12px;color:var(--sub);padding:0 6px}
-.scopes{display:flex;flex-wrap:wrap;gap:6px 14px;max-height:180px;overflow:auto}
-.scopes label{font-size:13px}
-button{border:0;border-radius:10px;padding:9px 18px;font-size:14px;cursor:pointer;background:var(--pri);color:#fff}
-button.ghost{background:transparent;color:var(--tx);border:1px solid var(--line)}
-button:disabled{opacity:.45;cursor:not-allowed}
-table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
-th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line);word-break:break-all}
-th{color:var(--sub);font-weight:600}
-.stat{margin:10px 0 0;font-size:13px}
+html{min-height:100%}
+body{
+  margin:0;padding:20px 16px 40px;min-height:100vh;
+  font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--tx);background:var(--bg);background-attachment:fixed;
+  background-image:
+    radial-gradient(1100px 620px at 12% -8%,rgba(40,92,190,.22),transparent 62%),
+    radial-gradient(900px 700px at 105% 22%,rgba(128,60,210,.16),transparent 60%),
+    linear-gradient(180deg,#070c1c 0%,#050812 58%,#040611 100%);
+}
+body::before{
+  content:'';position:fixed;inset:-20%;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(110,170,255,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(110,170,255,.055) 1px,transparent 1px);
+  background-size:44px 44px;
+  -webkit-mask-image:radial-gradient(ellipse 75% 60% at 50% 30%,#000 20%,transparent 82%);
+  mask-image:radial-gradient(ellipse 75% 60% at 50% 30%,#000 20%,transparent 82%);
+  transform:perspective(700px) rotateX(52deg) scale(1.7);transform-origin:50% 12%;opacity:.7;
+}
+body>*{position:relative;z-index:1}
+h1{
+  font-size:26px;font-weight:800;letter-spacing:1.6px;margin:0 0 4px;
+  background:linear-gradient(92deg,#fff 8%,#a8ecff 58%,#b9a6ff 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  text-shadow:0 0 26px rgba(90,200,255,.18);
+}
+.sub{color:var(--dim);font-size:16px;font-weight:500;margin-bottom:16px;line-height:1.75}
+.card{
+  position:relative;isolation:isolate;
+  background:linear-gradient(160deg,var(--panel),var(--panel-hi));
+  border:1px solid var(--stroke);border-radius:18px;padding:18px 20px;margin-bottom:15px;
+  box-shadow:0 18px 48px -28px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.045),inset 0 0 32px rgba(62,150,255,.028);
+  overflow:hidden;
+}
+.card::before{
+  content:'';position:absolute;left:16px;right:16px;top:0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(62,230,255,.65),rgba(169,123,255,.5),transparent);opacity:.8;
+}
+label{cursor:pointer;color:var(--tx);font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:13px;align-items:center;margin:8px 0}
+fieldset{border:1px solid var(--stroke);border-radius:12px;margin:12px 0;padding:12px 14px;background:rgba(6,12,28,.45)}
+legend{
+  font:11px/1.4 var(--mono);letter-spacing:1.4px;color:var(--cyan);padding:0 8px;
+  background:#0b1226;border:1px solid rgba(62,230,255,.3);border-radius:6px;
+}
+.scopes{display:flex;flex-wrap:wrap;gap:8px 16px;max-height:200px;overflow:auto}
+.scopes label{font-size:13.5px;color:var(--sub)}
+input[type=checkbox],input[type=radio]{accent-color:var(--cyan);width:16px;height:16px;cursor:pointer}
+button{
+  border:1px solid var(--stroke);border-radius:10px;padding:10px 18px;font:600 14px/1.4 inherit;
+  cursor:pointer;background:linear-gradient(140deg,rgba(62,230,255,.2),rgba(62,230,255,.07));
+  color:var(--cyan);transition:background .18s,border-color .18s,box-shadow .18s,transform .18s;
+}
+button:hover:not(:disabled){transform:translateY(-1px);border-color:rgba(62,230,255,.6);box-shadow:0 0 18px -6px rgba(62,230,255,.55)}
+button.ghost{background:rgba(255,255,255,.04);color:var(--sub);border-color:var(--stroke)}
+button.ghost:hover:not(:disabled){background:rgba(62,230,255,.1);color:var(--cyan)}
+button:disabled{opacity:.4;cursor:not-allowed;transform:none}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:10px}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid var(--stroke);word-break:break-all;color:var(--tx)}
+th{color:var(--sub);font-weight:700;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;border-bottom-color:rgba(62,230,255,.3)}
+tr:hover td{background:rgba(62,230,255,.045)}
+.stat{margin:12px 0 0;font:13px/1.6 var(--mono);color:var(--sub)}
 .ok{color:var(--ok)} .warn{color:var(--warn)}
-.tag{display:inline-block;background:var(--line);border-radius:8px;padding:1px 8px;font-size:11px;margin:1px}
-#bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;display:none;margin-top:8px}
-#bar>div{height:100%;background:var(--pri);width:0%;transition:width .2s}
-input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 10px;width:240px}
+.tag{display:inline-block;background:rgba(62,230,255,.08);border:1px solid rgba(62,230,255,.25);border-radius:8px;padding:2px 9px;font:11px/1.5 var(--mono);color:var(--cyan);margin:2px}
+#bar{height:5px;background:rgba(125,165,255,.16);border-radius:3px;overflow:hidden;display:none;margin-top:10px}
+#bar>div{height:100%;background:linear-gradient(90deg,var(--cyan),var(--violet));box-shadow:0 0 8px var(--cyan);width:0%;transition:width .2s}
+input[type=text]{
+  background:rgba(6,12,28,.8);color:var(--tx);border:1px solid rgba(125,165,255,.2);
+  border-radius:10px;padding:10px 12px;width:260px;max-width:100%;font:15px/1.5 inherit;
+}
+input[type=text]::placeholder{color:var(--dim)}
+input[type=text]:focus{outline:none;border-color:var(--stroke-hi);box-shadow:0 0 0 3px rgba(62,230,255,.08)}
+::-webkit-scrollbar{width:8px}
+::-webkit-scrollbar-thumb{background:rgba(90,170,255,.3);border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+@media(max-width:560px){
+  body{padding:16px 11px 30px}
+  h1{font-size:22px}
+  .sub{font-size:13.5px}
+  .card{padding:16px 13px;border-radius:15px}
+  input[type=text]{width:100%}
+  table{font-size:13px}
+}
+@media(min-width:700px){
+  body{max-width:960px;margin:0 auto}
+  h1{font-size:30px}
+  .sub{font-size:15px}
+  .card{padding:22px 24px}
+  table{font-size:15px}
+}
+@media(min-width:1080px){body{max-width:1140px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
 </style>
 </head>
 <body>
@@ -92,8 +170,8 @@ input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--lin
   <div id="out"></div>
 </div>
 
-<script src="core.js"></script>
-<script src="dedup.js"></script>
+<script src="static/core.js"></script>
+<script src="static/dedup.js"></script>
 <script>
 'use strict';
 var C = window.OrgCore;
